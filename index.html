@@ -124,7 +124,7 @@ td button{font:600 .8rem var(--f-body);background:none;border:1px solid var(--li
       <li>Stop &amp; Go Attention, la más larga, al final. Con niños de 2–3 años, repártalas en dos días.</li>
     </ol>
     <p class="note">Cada resultado se guarda en este dispositivo y se envía a la hoja de Google del responsable de la evaluación. Si no hay internet, se envía solo cuando vuelva la conexión. Estas herramientas describen el desempeño; no constituyen un diagnóstico.</p></div>
-    <h3>Configuración del examinador</h3>
+    <h3>Administraciones individuales</h3><div class="panel"><a class="btn" href="administraciones.html">Panel del evaluador</a></div><h3>Configuración del examinador</h3>
     <div class="panel"><p class="note" style="margin-top:0">Para ver en este dispositivo los resultados enviados desde otros teléfonos o tablets, escriba la clave de acceso una vez. Padres y maestros no la necesitan para responder.</p>
       <div class="row"><div><label for="accKey">Clave de acceso</label><input id="accKey" type="password" autocomplete="off"></div><div style="display:flex;align-items:end"><button type="button" class="btn alt" id="saveKey">Guardar clave</button></div></div>
       <div class="msg" id="keyMsg"></div></div>
@@ -196,8 +196,11 @@ const FORMS={
 };
 
 /* ---------- navegación ---------- */
+const token=new URLSearchParams(location.hash.startsWith('#token=')?location.hash.slice(1):'').get('token');
+let invitation=null;
+async function inviteCall(data){const url=window.FE_CONFIG.INVITE_URL;if(!url)throw Error('Sistema de invitaciones sin configurar.');const r=await fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(data)});const j=await r.json();if(!j.ok)throw Error(j.error||'Error de conexión');return j;}
 const VIEWS=["inicio","padres","maestros","resultados"];
-function route(){const v=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):"inicio";
+function route(){if(token)return;const v=VIEWS.includes(location.hash.slice(1))?location.hash.slice(1):"inicio";
   VIEWS.forEach(x=>$("v-"+x).hidden=x!==v);document.querySelectorAll("nav a").forEach(a=>a.toggleAttribute("aria-current",a.dataset.v===v)&&a.setAttribute("aria-current","page"));
   if(v==="padres"||v==="maestros")renderForm(v);if(v==="resultados")renderRes();window.scrollTo(0,0)}
 window.addEventListener("hashchange",route);
@@ -218,11 +221,13 @@ function renderForm(f){
   const sync=()=>{d.cid=$(f+"-cid").value;d.dob=$(f+"-dob").value;d.who=$(f+"-who").value;d.rel=$(f+"-rel").value;d.com=$(f+"-com").value;const n=d.answers.filter(x=>x!=null).length;$(f+"-bar").style.width=(n/20*100)+"%";$(f+"-cnt").textContent=n+"/20"};
   form.addEventListener("input",sync);
   form.addEventListener("change",e=>{const m=/-a(\d+)$/.exec(e.target.name||"");if(m){d.answers[+m[1]]=+e.target.value;$(f+"-q"+m[1]).classList.remove("miss")}sync()});
+  if(invitation){$(f+'-cid').closest('.row').hidden=true;$(f+'-cid').closest('.row').style.display='none';}
   sync();
   form.addEventListener("submit",async e=>{e.preventDefault();sync();const msg=$(f+"-msg");
     const miss=d.answers.map((a,i)=>a==null?i:-1).filter(i=>i>=0);
-    if(!d.cid.trim()||!d.dob){msg.className="msg err";msg.textContent="Escriba el ID del niño y su fecha de nacimiento.";$(f+"-cid").focus();return}
+    if(!invitation&&(!d.cid.trim()||!d.dob)){msg.className="msg err";msg.textContent="Escriba el ID del niño y su fecha de nacimiento.";$(f+"-cid").focus();return}
     if(miss.length){miss.forEach(i=>$(f+"-q"+i).classList.add("miss"));msg.className="msg err";msg.textContent="Faltan "+miss.length+" preguntas por responder (marcadas en rojo).";$(f+"-q"+miss[0]).scrollIntoView({behavior:"smooth",block:"center"});return}
+    if(invitation){const btn=form.querySelector('[type=submit]');btn.disabled=true;msg.textContent='Enviando…';try{await inviteCall({op:'submit',token,answers:d.answers,respondent:d.who,relation:d.rel,comments:d.com});el.innerHTML='<div class="panel"><h1>¡Gracias!</h1><p>Sus respuestas fueron recibidas correctamente. Puede cerrar esta página.</p></div>';window.scrollTo(0,0);}catch(err){msg.className='msg err';msg.textContent=err.message;btn.disabled=false;}return;}
     const doc={form:f,childId:d.cid.trim().toUpperCase(),dob:d.dob,respondent:d.who.trim(),relation:d.rel.trim(),comments:d.com.trim(),date:new Date().toISOString(),answers:d.answers.slice(),scores:score(d.answers)};
     doc.ageMonths=ageMonths(doc.dob,doc.date);
     let ok=false;try{const db=await dbP;if(db){await db.collection("questionnaires").add(doc);ok=true}}catch(err){console.log(err)}
@@ -239,7 +244,7 @@ const BAND_ES={low:"Dificultad baja",mid:"Dificultad moderada",high:"Dificultad 
 /* ---------- datos ---------- */
 let rows=[],localOnly=[],loaded=false,loadErr=null,selChild=null;
 const dbP=(window.claude&&window.claude.use?window.claude.use("db"):Promise.resolve(null)).catch(()=>null);
-dbP.then(db=>{
+if(!token)dbP.then(db=>{
   if(!db){loaded=true;loadErr="";renderRes();return}
   const to=setTimeout(()=>{if(!loaded){loadErr="Las respuestas están tardando en cargar.";renderRes()}},10000);
   db.collection("questionnaires").orderBy("date","asc").onSnapshot(s=>{clearTimeout(to);loaded=true;loadErr=null;rows=s.docs.map(d=>d.data());renderRes()},()=>{clearTimeout(to);loaded=true;loadErr="No se pudieron cargar las respuestas.";renderRes()});
@@ -293,7 +298,7 @@ function ageMonths(dob,at){if(!dob)return null;const b=new Date(dob+"T00:00:00")
 const fmtAge=m=>m==null?"—":Math.floor(m/12)+" a "+(m%12)+" m";
 const fmtAgeLong=m=>m==null?"edad no registrada":Math.floor(m/12)+" años y "+(m%12)+" meses";
 const fdate=d=>new Date(d).toLocaleDateString("es",{day:"numeric",month:"long",year:"numeric"});
-route();
+if(token){document.querySelector('nav').hidden=true;VIEWS.forEach(v=>$("v-"+v).hidden=true);const el=$("v-padres");el.hidden=false;el.textContent='Comprobando invitación…';inviteCall({op:'validate',token}).then(j=>{invitation=j;el.hidden=true;$("v-"+j.form).hidden=false;renderForm(j.form);}).catch(e=>{el.textContent=e.message;});}else route();
 (function(){var k=document.getElementById("accKey"),m=document.getElementById("keyMsg");if(!k)return;k.value=FE_STORE.getKey();
  var st=function(){var p=FE_STORE.pending();m.className="msg";m.textContent=(FE_STORE.hasUrl()?"":"Falta configurar la hoja de Google (config.js). ")+(p?p+" resultado(s) pendientes de enviar.":"")};st();
  document.getElementById("saveKey").onclick=function(){var v=k.value.trim();m.textContent="Comprobando…";FE_STORE.test(v).then(function(r){if(r.ok){FE_STORE.setKey(v);m.className="msg ok";m.textContent="Clave correcta. Este dispositivo ya puede ver todos los resultados."}else{m.className="msg err";m.textContent=r.error==="clave"?"Clave incorrecta.":r.error==="sin_url"?"Falta configurar la hoja de Google.":"No se pudo comprobar (sin conexión)."}})}})();
